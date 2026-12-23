@@ -284,6 +284,96 @@
     })
     reflect()
   }
+
+  // ---- Muse approval notices -------------------------------------------
+  // Muse mirrors approval-gated actions (git pushes, sends, ...) here as
+  // notices so they are visible on this platform while the work continues
+  // in Muse's main chat, where the real approval card lives. Recording an
+  // approve/deny intent here is guidance for Muse only — it is NOT the
+  // approval itself.
+  const NOTICE_DISMISSED_KEY = 'muse-bridge-notices-dismissed'
+  const noticeDismissed = () => {
+    try { return new Set(JSON.parse(localStorage.getItem(NOTICE_DISMISSED_KEY) || '[]')) } catch { return new Set() }
+  }
+  const saveDismissed = set => {
+    try { localStorage.setItem(NOTICE_DISMISSED_KEY, JSON.stringify([...set].slice(-100))) } catch {}
+  }
+  const shownNotices = new Set()
+
+  function noticeCard(notice) {
+    const card = document.createElement('section')
+    card.id = 'muse-notice-' + notice.id
+    card.setAttribute('aria-label', 'Muse notice: ' + notice.title)
+    const accent = notice.kind === 'approval_needed' ? '#f0d48a' : notice.kind === 'approval_decided' ? '#b7e3c0' : '#a3a3a8'
+    card.style.cssText = 'pointer-events:auto;width:min(380px,calc(100vw - 32px));padding:14px 16px;border:1px solid #3a3a3e;border-left:4px solid ' + accent + ';border-radius:14px;background:#202022;color:#f5f5f5;font:14px/1.5 system-ui,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.45)'
+    const when = new Date(notice.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const kindLabel = notice.kind === 'approval_needed' ? 'Approval needed in Muse'
+      : notice.kind === 'approval_decided' ? 'Approval decided' : 'Muse update'
+    const esc = t => String(t || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+    card.innerHTML = `
+      <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
+        <div style="font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:${accent}">${kindLabel} · ${when}</div>
+        <button type="button" data-dismiss aria-label="Dismiss notice" style="border:0;background:none;color:#a3a3a8;cursor:pointer;font-size:16px;line-height:1;padding:0">×</button>
+      </div>
+      <div style="font-weight:600;margin-top:4px">${esc(notice.title)}</div>
+      ${notice.detail ? `<div style="color:#c9c9ce;margin-top:4px;white-space:pre-wrap">${esc(notice.detail)}</div>` : ''}
+      ${notice.kind === 'approval_needed' ? `
+        <div style="color:#a3a3a8;margin-top:8px">Approve in Muse to continue — this platform only mirrors the request.</div>
+        <div style="display:flex;gap:8px;margin-top:10px;align-items:center;flex-wrap:wrap">
+          <button type="button" data-intent="approve" style="padding:7px 12px;border:1px solid #3a3a3e;border-radius:9px;background:#2a2a2d;color:#f5f5f5;cursor:pointer">I'd approve</button>
+          <button type="button" data-intent="deny" style="padding:7px 12px;border:1px solid #3a3a3e;border-radius:9px;background:#2a2a2d;color:#f5f5f5;cursor:pointer">I'd deny</button>
+          <span data-intent-status role="status" style="color:#a3a3a8"></span>
+        </div>` : ''}`
+    card.querySelector('[data-dismiss]').addEventListener('click', () => {
+      const set = noticeDismissed(); set.add(notice.id); saveDismissed(set)
+      card.remove()
+    })
+    card.querySelectorAll('[data-intent]').forEach(btn => btn.addEventListener('click', async () => {
+      const status = card.querySelector('[data-intent-status]')
+      status.textContent = 'Recording…'
+      try {
+        const res = await realFetch('/api/bridge/notices/' + notice.id + '/intent', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-pairing-code': museCode() },
+          body: JSON.stringify({ intent: btn.dataset.intent })
+        })
+        status.textContent = res.ok
+          ? 'Intent recorded — still approve in Muse.'
+          : 'Could not record intent (HTTP ' + res.status + ').'
+      } catch (err) {
+        status.textContent = 'Could not record intent: ' + err.message
+      }
+    }))
+    return card
+  }
+
+  async function pollNotices() {
+    if (!museEnabled()) return
+    try {
+      const since = Date.now() - 24 * 60 * 60 * 1000
+      const res = await realFetch('/api/bridge/notices?since=' + since, {
+        headers: { 'x-pairing-code': museCode() }
+      })
+      if (!res.ok) return
+      const data = await res.json().catch(() => ({}))
+      const dismissed = noticeDismissed()
+      let container = document.getElementById('muse-notices')
+      for (const notice of (data.notices || [])) {
+        if (dismissed.has(notice.id) || shownNotices.has(notice.id)) continue
+        shownNotices.add(notice.id)
+        if (!container) {
+          container = document.createElement('div')
+          container.id = 'muse-notices'
+          container.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9999;display:flex;flex-direction:column;gap:10px;pointer-events:none'
+          document.body.appendChild(container)
+        }
+        container.appendChild(noticeCard(notice))
+      }
+    } catch {}
+  }
+  setInterval(pollNotices, 5000)
+  setTimeout(pollNotices, 1500)
+
   new MutationObserver(() => injectMuseSettings()).observe(document.documentElement, { childList: true, subtree: true })
   window.addEventListener('hashchange', injectMuseSettings)
 

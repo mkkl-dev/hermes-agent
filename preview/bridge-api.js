@@ -17,12 +17,19 @@
 //   GET    /api/bridge/pending                -> { messages: [{ id, text, session_id, created_at, status }] }
 //   POST   /api/bridge/messages/:id/reply     { reply } -> { ok, id, status }
 //   DELETE /api/bridge/messages/:id           -> { ok, id }   (Muse token only)
+//   POST   /api/bridge/notices                { kind, title, detail?, related_message_id? } -> { id, created_at } (Muse token)
+//   GET    /api/bridge/notices?since=<ms>     -> { notices: [...] }  (pairing code or Muse token)
+//   POST   /api/bridge/notices/:id/intent     { intent: "approve"|"deny" } -> { ok, id, intent } (pairing code; guidance only)
+//   DELETE /api/bridge/notices/:id            -> { ok, id }   (Muse token only)
 
 const crypto = require('node:crypto')
 
 const BLOB_API = 'https://blob.vercel-storage.com'
 const MAX_TEXT = 8000
 const MAX_REPLY = 20000
+const MAX_NOTICE_TITLE = 200
+const MAX_NOTICE_DETAIL = 2000
+const NOTICE_KINDS = ['approval_needed', 'approval_decided', 'info']
 
 function sha256(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex')
@@ -87,13 +94,15 @@ async function blobDelete(urls) {
   if (!res.ok) throw new Error(`blob delete ${res.status}: ${(await res.text()).slice(0, 300)}`)
 }
 
-async function findMessage(id) {
-  const blobs = await blobList(`bridge/${id}.json`)
-  const blob = blobs.find(b => b.pathname === `bridge/${id}.json`)
+async function findBlob(prefix, id) {
+  const blobs = await blobList(`${prefix}/${id}.json`)
+  const blob = blobs.find(b => b.pathname === `${prefix}/${id}.json`)
   if (!blob) return null
   const data = await blobGetJson(blob.url)
   return data ? { blob, data } : null
 }
+const findMessage = id => findBlob('bridge', id)
+const findNotice = id => findBlob('notices', id)
 
 function send(res, status, body) {
   res.statusCode = status
@@ -160,6 +169,65 @@ module.exports = async (req, res) => {
       }
       messages.sort((a, b) => a.created_at - b.created_at)
       return send(res, 200, { messages })
+    }
+
+
+    // Notices: approval/info events Muse mirrors to the client platform.
+    // The platform is a notification surface only — the real approval card
+    // lives in Muse; an intent recorded here is guidance, not approval.
+    if (parts[0] === 'notices' && parts.length === 1 && method === 'POST') {
+      if (!museOk) return send(res, 401, { error: 'unauthorized' })
+      const body = await readBody(req)
+      const kind = String(body.kind || '')
+      if (!NOTICE_KINDS.includes(kind)) return send(res, 400, { error: 'kind must be one of ' + NOTICE_KINDS.join(', ') })
+      const title = String(body.title || '').trim()
+      if (!title) return send(res, 400, { error: 'title required' })
+      if (title.length > MAX_NOTICE_TITLE) return send(res, 413, { error: `title over ${MAX_NOTICE_TITLE} chars` })
+      const detail = String(body.detail || '').trim()
+      if (detail.length > MAX_NOTICE_DETAIL) return send(res, 413, { error: `detail over ${MAX_NOTICE_DETAIL} chars` })
+      const id = crypto.randomUUID()
+      const data = {
+        id, kind, title, detail: detail || null,
+        related_message_id: body.related_message_id ? String(body.related_message_id).slice(0, 128) : null,
+        created_at: Date.now(), intent: null, intent_at: null
+      }
+      await blobPut(`notices/${id}.json`, data)
+      return send(res, 201, { id, created_at: data.created_at })
+    }
+
+    if (parts[0] === 'notices' && parts.length === 1 && method === 'GET') {
+      if (!pairingOk && !museOk) return send(res, 401, { error: 'unauthorized' })
+      const since = Number(url.searchParams.get('since') || 0) || 0
+      const blobs = await blobList('notices/')
+      const notices = []
+      for (const blob of blobs) {
+        const data = await blobGetJson(blob.url)
+        if (data && data.created_at > since) notices.push(data)
+      }
+      notices.sort((a, b) => a.created_at - b.created_at)
+      return send(res, 200, { notices: notices.slice(-50) })
+    }
+
+    if (parts[0] === 'notices' && parts.length >= 2) {
+      const id = parts[1]
+      if (!/^[0-9a-f-]{36}$/i.test(id)) return send(res, 400, { error: 'bad id' })
+      if (parts.length === 3 && parts[2] === 'intent' && method === 'POST') {
+        if (!pairingOk) return send(res, 401, { error: 'invalid pairing code' })
+        const body = await readBody(req)
+        const intent = String(body.intent || '')
+        if (!['approve', 'deny'].includes(intent)) return send(res, 400, { error: 'intent must be approve or deny' })
+        const found = await findNotice(id)
+        if (!found) return send(res, 404, { error: 'not found' })
+        const data = { ...found.data, intent, intent_at: Date.now() }
+        await blobPut(`notices/${id}.json`, data)
+        return send(res, 200, { ok: true, id, intent })
+      }
+      if (parts.length === 2 && method === 'DELETE') {
+        if (!museOk) return send(res, 401, { error: 'unauthorized' })
+        const found = await findNotice(id)
+        if (found) await blobDelete([found.blob.url])
+        return send(res, 200, { ok: true, id })
+      }
     }
 
     // Client side: submit a message.
