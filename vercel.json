@@ -3,5 +3,8 @@
   "framework": null,
   "installCommand": "echo 'install handled by build command'",
   "buildCommand": "bash preview/build.sh",
-  "outputDirectory": "apps/desktop/dist-webapp"
+  "outputDirectory": "apps/desktop/dist-webapp",
+  "rewrites": [
+    { "source": "/api/bridge/:path*", "destination": "/api/bridge?path=:path*" }
+  ]
 }

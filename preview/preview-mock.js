@@ -151,7 +151,7 @@
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     let u
     try { u = new URL(url, window.location.origin) } catch { return realFetch(input, init) }
-    if (u.origin === window.location.origin && (u.pathname.startsWith('/api/') || u.pathname.startsWith('/auth/'))) {
+    if (u.origin === window.location.origin && !u.pathname.startsWith('/api/bridge/') && (u.pathname.startsWith('/api/') || u.pathname.startsWith('/auth/'))) {
       const method = ((init && init.method) || (typeof input !== 'string' && !(input instanceof URL) && input.method) || 'GET').toUpperCase()
       let body
       try { body = init && init.body ? JSON.parse(init.body) : undefined } catch {}
@@ -160,6 +160,132 @@
     }
     return realFetch(input, init)
   }
+
+
+  // ---- Muse bridge -------------------------------------------------------
+  // When enabled in Settings, chat prompts go to the real bridge API
+  // (/api/bridge/*, serverless + private Blob queue) instead of the canned
+  // mock reply. Muse polls the queue and posts a reply back; we poll for it
+  // here and stream it into the thread. Pairing code lives only in
+  // localStorage; the server validates it against a hash in env.
+  const MUSE_ENABLED_KEY = 'muse-bridge-enabled'
+  const MUSE_CODE_KEY = 'muse-bridge-pairing-code'
+  const museEnabled = () => {
+    try { return localStorage.getItem(MUSE_ENABLED_KEY) === '1' && !!localStorage.getItem(MUSE_CODE_KEY) } catch { return false }
+  }
+  const museCode = () => { try { return localStorage.getItem(MUSE_CODE_KEY) || '' } catch { return '' } }
+
+  async function museSubmit(text, sid, socket) {
+    const emit = (type, payload) => socket && socket._event(type, { session_id: sid, ...payload })
+    emit('message.start', {})
+    try {
+      const res = await realFetch('/api/bridge/messages', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-pairing-code': museCode() },
+        body: JSON.stringify({ text, session_id: sid })
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || ('bridge HTTP ' + res.status))
+      emit('message.delta', { text: 'Sent to Muse — waiting for a reply…' })
+      const deadline = Date.now() + 10 * 60 * 1000
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 3000))
+        const poll = await realFetch('/api/bridge/messages/' + data.id, {
+          headers: { 'x-pairing-code': museCode() }
+        })
+        const state = await poll.json().catch(() => ({}))
+        if (poll.ok && state.status === 'answered' && state.reply) {
+          emit('message.delta', { text: state.reply })
+          emit('message.complete', { text: state.reply })
+          return
+        }
+      }
+      const timeoutText = 'Muse has not replied yet (10 min). The message is still queued — it may answer later, but this thread has stopped waiting.'
+      emit('message.delta', { text: timeoutText })
+      emit('message.complete', { text: timeoutText })
+    } catch (err) {
+      const errText = 'Muse bridge error: ' + (err && err.message ? err.message : String(err)) + '. Check the pairing code in Settings → Muse.'
+      emit('message.delta', { text: errText })
+      emit('message.complete', { text: errText })
+    }
+  }
+
+  // Settings → Muse panel. The settings page is React; this preview layer
+  // injects a self-contained card under the Settings heading so the toggle
+  // and pairing code live where the user expects them, without forking the
+  // settings nav. Re-injected by MutationObserver as the SPA re-renders.
+  function injectMuseSettings() {
+    if (document.getElementById('muse-bridge-settings')) return
+    if (!/settings/.test(window.location.pathname + window.location.hash)) return
+    const headings = [...document.querySelectorAll('h1, h2')]
+    const heading = headings.find(h => h.textContent.trim() === 'Settings')
+    if (!heading) return
+    const anchor = heading.parentElement && heading.parentElement.parentElement
+    if (!anchor) return
+
+    const panel = document.createElement('section')
+    panel.id = 'muse-bridge-settings'
+    panel.setAttribute('aria-label', 'Muse settings')
+    panel.style.cssText = 'margin:16px 0;padding:16px 18px;border:1px solid #333336;border-radius:14px;background:#202022;color:#f5f5f5;font:14px/1.5 system-ui,sans-serif'
+    panel.innerHTML = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:16px">
+        <div>
+          <div style="font-weight:600;font-size:15px">Muse</div>
+          <div style="color:#a3a3a8">Send chat messages to Muse instead of the sample replies. Muse polls the bridge queue and its reply appears in the thread (usually 30s–2min).</div>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;white-space:nowrap;cursor:pointer">
+          <input type="checkbox" id="muse-bridge-toggle" style="width:18px;height:18px;accent-color:#ffffff">
+          <span>Enabled</span>
+        </label>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;align-items:center">
+        <input id="muse-bridge-code" type="text" autocomplete="off" spellcheck="false"
+          placeholder="Pairing code (XXXX-XXXX-XXXX)"
+          style="flex:1;min-width:220px;padding:9px 12px;border:1px solid #3a3a3e;border-radius:10px;background:#1a1a1c;color:#f5f5f5;font:14px ui-monospace,monospace">
+        <button id="muse-bridge-test" type="button"
+          style="padding:9px 14px;border:1px solid #3a3a3e;border-radius:10px;background:#2a2a2d;color:#f5f5f5;cursor:pointer">Test connection</button>
+        <span id="muse-bridge-status" role="status" style="color:#a3a3a8"></span>
+      </div>`
+    anchor.insertBefore(panel, anchor.children[1] || null)
+
+    const toggle = panel.querySelector('#muse-bridge-toggle')
+    const code = panel.querySelector('#muse-bridge-code')
+    const status = panel.querySelector('#muse-bridge-status')
+    try {
+      toggle.checked = localStorage.getItem(MUSE_ENABLED_KEY) === '1'
+      code.value = localStorage.getItem(MUSE_CODE_KEY) || ''
+    } catch {}
+    const reflect = () => {
+      status.textContent = museEnabled()
+        ? 'On — prompts go to Muse.'
+        : toggle.checked ? 'Enter the pairing code to finish setup.' : 'Off — sample replies.'
+    }
+    toggle.addEventListener('change', () => {
+      try { localStorage.setItem(MUSE_ENABLED_KEY, toggle.checked ? '1' : '0') } catch {}
+      reflect()
+    })
+    code.addEventListener('input', () => {
+      try { localStorage.setItem(MUSE_CODE_KEY, code.value.trim().toUpperCase()) } catch {}
+      reflect()
+    })
+    panel.querySelector('#muse-bridge-test').addEventListener('click', async () => {
+      status.textContent = 'Checking…'
+      try {
+        // A random id 404s when the pairing code is right, 401s when wrong.
+        const res = await realFetch('/api/bridge/messages/00000000-0000-4000-8000-000000000000', {
+          headers: { 'x-pairing-code': museCode() }
+        })
+        status.textContent = res.status === 404
+          ? 'Connected — pairing code accepted.'
+          : res.status === 401 ? 'Pairing code rejected.' : 'Bridge HTTP ' + res.status
+      } catch (err) {
+        status.textContent = 'Bridge unreachable: ' + err.message
+      }
+    })
+    reflect()
+  }
+  new MutationObserver(() => injectMuseSettings()).observe(document.documentElement, { childList: true, subtree: true })
+  window.addEventListener('hashchange', injectMuseSettings)
 
   // ---- Gateway WebSocket (JSON-RPC) ----
   let sessionSeq = 100
@@ -195,6 +321,13 @@
       case 'chat.send':
       case 'session.prompt': {
         const sid = (params && params.session_id) || sessions[0].id
+        if (museEnabled()) {
+          const text = String((params && (params.text || params.message || params.prompt || params.content)) || '').trim()
+          if (text) {
+            museSubmit(text, sid, socket)
+            return { ok: true, accepted: true }
+          }
+        }
         if (socket) {
           setTimeout(() => socket._event('message.start', { session_id: sid }), 120)
           setTimeout(() => socket._event('message.delta', { session_id: sid, text: 'Sample reply from the preview mock — connect a real Hermes gateway to chat for real.' }), 350)
