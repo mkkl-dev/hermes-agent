@@ -1,10 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "echo 'install handled by build command'",
+  "installCommand": "npm i -g --prefix /tmp/pnpm pnpm@12.15.0 && PATH=/tmp/pnpm/bin:$PATH pnpm install --frozen-lockfile --ignore-scripts --filter hermes",
   "buildCommand": "bash preview/build.sh",
   "outputDirectory": "apps/desktop/dist-webapp",
   "rewrites": [
-    { "source": "/api/bridge/:path*", "destination": "/api/bridge?path=:path*" }
+    {
+      "source": "/api/bridge/:path*",
+      "destination": "/api/bridge?path=:path*"
+    }
   ]
 }
