@@ -13,8 +13,8 @@ import {
 } from 'react'
 import { useLocation } from 'react-router'
 
-import catalogWingRetro from '@/assets/catalog-wing-retro.svg'
 import figmaRobot from '@/assets/figma-rail-robot.svg'
+import { AsciiSphereLogo } from '@/components/ascii-sphere-logo'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import { Tip, TipKeybindLabel } from '@/components/ui/tooltip'
@@ -221,7 +221,7 @@ function RailButton({
   )
 }
 
-/** Blue Hermes wing badge (HADESK-265 §2: 16×28 vertical badge centred on the 16px icon column).
+/** Morphing ASCII sphere logo (mkkl.dev), centred on the 16px icon column.
  *  It doubles as the rail's collapse/expand control — except in compact, where the rail is always
  *  the icon strip and the badge is decoration, not a control. */
 function GlobalNavWingBadge({
@@ -236,16 +236,7 @@ function GlobalNavWingBadge({
   onToggle: () => void
 }) {
   const { t } = useI18n()
-  const glyph = (
-    <span
-      aria-hidden
-      className="portal-nav-wing-glyph"
-      style={{
-        WebkitMaskImage: `url(${catalogWingRetro})`,
-        maskImage: `url(${catalogWingRetro})`
-      }}
-    />
-  )
+  const glyph = <AsciiSphereLogo size={28} />
 
   if (compact) {
     return (

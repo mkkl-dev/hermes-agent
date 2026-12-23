@@ -357,14 +357,18 @@ html[data-hermes-desktop-host='browser']:root[data-shell='portal'] [data-slot='g
 }
 
 :root[data-shell='portal'] .portal-nav-wing-badge {
+  /* The morphing ASCII sphere logo: square, transparent — the glyphs carry
+     their own white/gray shading on the themed surface. */
   position: relative;
-  display: inline-block;
-  width: 1.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
   height: 1.75rem;
   flex-shrink: 0;
   overflow: hidden;
   border-radius: var(--portal-radius-chip);
-  background-color: var(--portal-surface-brand);
+  background-color: transparent;
   color: var(--portal-text-on-brand);
 }
 
@@ -378,11 +382,11 @@ html[data-hermes-desktop-host='browser']:root[data-shell='portal'] [data-slot='g
 }
 
 :root[data-shell='portal'] button.portal-nav-wing-badge:hover {
-  background-color: var(--portal-surface-brand-hover);
+  background-color: var(--portal-surface-hover, rgb(255 255 255 / 0.06));
 }
 
 :root[data-shell='portal'] button.portal-nav-wing-badge:active {
-  background-color: var(--portal-surface-brand-pressed);
+  background-color: rgb(255 255 255 / 0.1);
 }
 
 :root[data-shell='portal'] button.portal-nav-wing-badge:focus-visible {

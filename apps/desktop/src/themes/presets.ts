@@ -512,7 +512,83 @@ export const slateTheme: DesktopTheme = {
   }
 }
 
+
+/**
+ * mkkl — the mkkl.dev palette: dark gray (#1a1a1c) window, #202022 panels,
+ * white text and accents, muted gray secondary text. Both modes carry the
+ * same dark palette on purpose: mkkl.dev has no light variant, so a light
+ * OS setting still paints dark gray rather than a synthesised light theme.
+ * Colours only — typography, layout and shapes stay the stock client's.
+ */
+const MKLL_COLORS = {
+  background: '#1a1a1c',
+  foreground: '#f5f5f5',
+  card: '#202022',
+  cardForeground: '#f5f5f5',
+  muted: '#232325',
+  mutedForeground: '#a3a3a8',
+  popover: '#242426',
+  popoverForeground: '#f5f5f5',
+  primary: '#ffffff',
+  primaryForeground: '#1a1a1c',
+  secondary: '#2a2a2d',
+  secondaryForeground: '#e8e8ea',
+  accent: '#2a2a2d',
+  accentForeground: '#ffffff',
+  border: '#333336',
+  input: '#3a3a3e',
+  ring: '#ffffff',
+  midground: '#ffffff',
+  composerRing: '#8a8a90',
+  destructive: '#f87171',
+  destructiveForeground: '#1a1a1c',
+  sidebarBackground: '#171719',
+  sidebarBorder: '#2a2a2d',
+  userBubble: '#242426',
+  userBubbleBorder: '#333336'
+}
+
+export const mkklTheme: DesktopTheme = {
+  name: 'mkkl',
+  label: 'mkkl',
+  description: 'mkkl.dev dark gray and white',
+  colors: MKLL_COLORS,
+  darkColors: MKLL_COLORS,
+  terminal: {
+    foreground: '#e8e8ea',
+    cursor: '#ffffff',
+    selectionBackground: '#3a3a3e',
+    black: '#2a2a2d',
+    red: '#f09a8a',
+    green: '#b7e3c0',
+    yellow: '#f0d48a',
+    blue: '#a8c8ec',
+    magenta: '#d8b4e2',
+    cyan: '#9fd8d8',
+    white: '#c8c8cc',
+    brightBlack: '#6e6e73',
+    brightRed: '#f5b3a6',
+    brightGreen: '#cdeeda',
+    brightYellow: '#f5e2ae',
+    brightBlue: '#c2d9f4',
+    brightMagenta: '#e6cbf0',
+    brightCyan: '#bde6e6',
+    brightWhite: '#ffffff'
+  },
+  // The redesign's window canvas is the one surface the background seed does
+  // not reach (see noir); pin it to the mkkl.dev gray in both modes.
+  customCSS: `
+    :root {
+      --portal-skin-window: #1a1a1c;
+    }
+    :root.dark {
+      --portal-skin-window: #1a1a1c;
+    }
+  `
+}
+
 export const BUILTIN_THEMES: Record<string, DesktopTheme> = {
+  mkkl: mkklTheme,
   portal: portalTheme,
   nous: nousTheme,
   github: githubTheme,
@@ -532,7 +608,7 @@ export const BUILTIN_THEMES: Record<string, DesktopTheme> = {
 export const BUILTIN_THEME_LIST = Object.values(BUILTIN_THEMES)
 
 /** Skin used when nothing is persisted or the persisted name is retired. */
-export const DEFAULT_SKIN_NAME = 'nous'
+export const DEFAULT_SKIN_NAME = 'mkkl'
 
 /** The redesigned shell's out-of-the-box skin: its Figma palette. */
 export const PORTAL_SKIN_NAME = 'portal'
@@ -540,8 +616,9 @@ export const PORTAL_SKIN_NAME = 'portal'
 /** The skin a window paints without an explicit pick. The default follows the
  *  shell, so flipping the redesign repaints an unchosen skin and leaves a chosen
  *  one alone; nothing is persisted by the flip itself. */
-export function defaultSkinName(portalShell: boolean): string {
-  return portalShell ? PORTAL_SKIN_NAME : DEFAULT_SKIN_NAME
+export function defaultSkinName(_portalShell: boolean): string {
+  // mkkl is the out-of-the-box skin in both shells; Portal/Nous remain picks.
+  return DEFAULT_SKIN_NAME
 }
 
 /** Whether `name` belongs to this shell's skin set. The Portal skin is the redesign's own
