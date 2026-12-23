@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "echo 'install handled by build command'",
+  "buildCommand": "npm i -g --prefix /tmp/pnpm pnpm@12.15.0 && PATH=/tmp/pnpm/bin:$PATH node apps/desktop/scripts/build-webapp.mjs && cp preview/preview-mock.js apps/desktop/dist-webapp/preview-mock.js && sed -i 's|</head>|<script src=\"/preview-mock.js\"></script></head>|' apps/desktop/dist-webapp/index.html",
+  "outputDirectory": "apps/desktop/dist-webapp"
+}
